@@ -11,7 +11,7 @@ def assign_haze_lines(directions: np.ndarray, sphere_points: np.ndarray) -> np.n
         sphere_points: (n_points, 3)，球面采样点
     返回：
         ind: (N,) int，haze-line 编号，取值 0..n_points-1（注意：MATLAB 从 1 开始）
-    实现：scipy.spatial.cKDTree(sphere_points).query(directions)。
+    实现：scipy.spatial.KDTree(sphere_points).query(directions)。
     """
     raise NotImplementedError
 

@@ -1304,3 +1304,106 @@
   `dehaze/preprocess.py`
 
 =====================================================
+
+### 2026.12.07 17:40
+- user:
+  可以实现球面采样生成了
+- Claude Opus 5.5:
+  [sphere.py](dehaze/sphere.py) 的 3 个函数已经实现，并补上了 [test_sphere.py](tests/test_sphere.py)，9 个测试全部通过。原有 docstring 都保留了。
+
+  **实现**
+
+  - `fibonacci_sphere`：完全按 docstring 中的公式，用数组一次算出 $N$ 个点：$z_i = 1 - (2i+1)/N$，$\rho_i = \sqrt{1 - z_i^2}$，$\varphi_i = i\,\pi(3 - \sqrt{5})$。
+  - `load_tr1000`：用 `np.loadtxt` 读取，检查形状必须是 $(1000, 3)$。文件里的坐标只保留了 4 位小数，模长与 1 相差约 $10^{-4}$；作者代码直接使用这些点，所以这里也不再归一化。
+  - `get_sphere_points`：按 `source` 返回 Fibonacci 点或 TR1000 点；选 `tr1000` 但 `n_points` 不是 1000，或来源名写错时报错。
+
+  **与作者 TR1000.txt 的对比**（1000 个点，实测）
+
+  | | Fibonacci（自生成） | TR1000（作者） |
+  |---|---|---|
+  | 模长与 1 的最大偏差 | $2.2 \times 10^{-16}$ | $7.8 \times 10^{-5}$ |
+  | 最近邻距离 最小 / 平均 / 最大 | 0.0978 / 0.1066 / 0.1103 | 0.1069 / 0.1151 / 0.1199 |
+  | 最近邻距离变异系数 | 0.011 | 0.027 |
+  | 覆盖半径 | 0.0846 | 0.0821 |
+
+  - **最近邻距离**：每个点到离它最近的另一个点的距离。两组点的最大值与最小值之比都只有约 1.1，说明没有扎堆。Fibonacci 的平均值略小，是因为螺旋排列中总有一个邻居挨得稍近，不代表分布更差；它的变异系数反而更小，点距更整齐。
+  - **覆盖半径**：随机取 10 万个方向，看离最近采样点最远的那个有多远，衡量球面上有没有"空洞"。两者只差约 3%。0.085 的弦长约合 $4.9^\circ$，也就是任何像素方向到它所属 haze-line 的方向最多偏差约 $5^\circ$，两组点在这一点上相当。
+  - 两组点都没有重复点，重心都在球心。
+
+  结论：自生成的 Fibonacci 格点和作者的点均匀程度相当，可以作为默认采样点。
+
+  **测试**（[test_sphere.py](tests/test_sphere.py)，阈值依据上面的实测值设定）
+
+  - 形状与模长；对照公式手算 $N = 4$ 时的前两个点；无重复、重心在球心；
+  - 最近邻距离的最大 / 最小之比 $< 1.3$，变异系数 $< 0.05$；
+  - 与 TR1000 比较：平均最近邻距离相差 $< 15\%$，覆盖半径相差 $< 10\%$；
+  - `load_tr1000` 读出 $(1000, 3)$；`get_sphere_points` 的两种来源和三种报错情况。
+
+  `reference/` 不纳入版本管理，所以用到 `TR1000.txt` 的 3 个测试在文件不存在时会自动跳过，不会报错。
+
+  按你的要求，测试文件开头的 docstring 原样保留了，里面仍写着"计划的测试用例（待实现）"；如果想把"待实现"去掉，告诉我即可。这次没有提交 Git。
+
+  下一步是 [haze_lines.py](dehaze/haze_lines.py)：KD-Tree 分类、初始透射率 $\tilde{t}$、下界 $t_{LB}$ 和截断，同时补上 [test_transmission.py](tests/test_transmission.py) 里的红砖下界和四像素 $\tilde{t}$ 例子。
+- 修改内容：
+  `dehaze/sphere.py`、`tests/test_sphere.py`
+
+=====================================================
+
+### 2026.12.07 17:42
+- user:
+  test_sphere.py的第13行在导入cKDTree时候编译器报错“cKDTree”是未知的导入符号，请问这个报错是什么原因该怎么解决
+- Claude Opus 5.5:
+  这不是运行错误，而是 VS Code 的静态检查（Pylance）"看不见" `cKDTree`。代码本身没问题，刚才 9 个测试都是实际导入 `cKDTree` 跑通的。
+
+  **原因**
+
+  我查了 `.venv` 里 SciPy 的源码，`scipy/spatial/__init__.py` 是这样导出的：
+
+  ```python
+  from ._kdtree import *
+  from ._ckdtree import *  # type: ignore[import-not-found]
+  ```
+
+  - `KDTree` 定义在 `_kdtree.py` 里，是普通 Python 文件，Pylance 能读到；
+  - `cKDTree` 定义在 `_ckdtree.cp315-win_amd64.pyd` 里，这是编译好的 C/C++ 扩展（相当于 Windows 的 DLL），而且 SciPy 没有为它提供 `.pyi` 类型存根。Pylance 只读源码和存根，不会执行编译模块，所以不知道里面有 `cKDTree`，就报"未知的导入符号"。
+
+  运行时 Python 会真正加载这个 `.pyd`，所以 `cKDTree` 是存在的，程序照常运行。
+
+  **解决办法**
+
+  推荐把 `cKDTree` 换成 `KDTree`：
+
+  ```python
+  from scipy.spatial import KDTree
+  ```
+
+  - 实测 `KDTree` 是 `cKDTree` 的子类（`KDTree(cKDTree)`），查询仍由同一份 C++ 代码完成，速度一样；
+  - `query` 等接口和返回值完全相同，代码里只需把类名改掉；
+  - SciPy 1.6 以后两者功能已经一致，官方文档推荐用 `KDTree`；
+  - 报告中"调用 KD-Tree 做最近邻查询"的说法也不受影响。
+
+  需要改的地方有三处：[test_sphere.py](tests/test_sphere.py) 的导入和两处调用、[haze_lines.py](dehaze/haze_lines.py) 的 docstring（写着用 `scipy.spatial.cKDTree`），以及 REPORT 第 8 节计划使用的库。下一步实现 `haze_lines.py` 时也会直接用 `KDTree`。
+
+  如果不想改代码，也可以在那一行末尾加 `# type: ignore` 让 Pylance 忽略，但这只是把提示藏起来，不如直接换成 `KDTree` 干净。
+
+  需要我按推荐做法把这三处改掉吗？
+
+=====================================================
+
+### 2026.12.07 17:43
+- user:
+  可以
+- Claude Opus 5.5:
+  三处都已改成 `KDTree`：
+
+  - [test_sphere.py](tests/test_sphere.py)：第 13 行导入改为 `from scipy.spatial import KDTree`，第 24、33 行的两处调用也一并改了；
+  - [haze_lines.py](dehaze/haze_lines.py)：`assign_haze_lines` 的 docstring 改为 `scipy.spatial.KDTree(sphere_points).query(directions)`；
+  - [REPORT.md](REPORT.md)：第 8 节"计划使用的库"改为 `scipy.spatial.KDTree`。
+
+  检查结果：项目中（除 `AI_log.md` 外）已没有 `cKDTree`；重新运行 `test_sphere.py`，9 个测试全部通过。Pylance 的报错应该已经消失，如果编辑器里还显示，保存文件或重新打开一下即可刷新。
+
+  这次没有提交 Git。
+- 修改内容：
+  `tests/test_sphere.py`、`dehaze/haze_lines.py`、`REPORT.md`
+
+=====================================================

@@ -779,7 +779,7 @@ $$
 
 ## 8. 实施计划与待定事项
 
-**编程语言**：Python（已决定）。计划使用的库：NumPy（数组运算）、SciPy（`scipy.spatial.cKDTree` 做最近邻查询，`scipy.sparse` 与 `scipy.sparse.linalg.spsolve` 构造并求解稀疏方程）、图像读写库（如 imageio 或 Pillow）、Matplotlib（绘图）。界面框架待定。
+**编程语言**：Python（已决定）。计划使用的库：NumPy（数组运算）、SciPy（`scipy.spatial.KDTree` 做最近邻查询，`scipy.sparse` 与 `scipy.sparse.linalg.spsolve` 构造并求解稀疏方程）、图像读写库（如 imageio 或 Pillow）、Matplotlib（绘图）。界面框架待定。
 
 **实施顺序**：
 
