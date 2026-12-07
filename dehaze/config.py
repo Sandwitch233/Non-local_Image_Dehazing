@@ -48,3 +48,7 @@ class DehazeConfig:
 
     adjust_percent: Tuple[float, float] = (0.005, 0.995)
     """对比度拉伸时两端裁掉的比例（论文第 5.2 节、作者 adjust.m）。"""
+
+    # ---- 噪声实验 ----
+    sky_tau: float = 0.2
+    """天空掩膜阈值 τ：t̂₀ < τ 的像素算作天空（本项目看过 t̂₀ 直方图后确定，REPORT 6.3）。"""
