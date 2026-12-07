@@ -1867,3 +1867,82 @@
   `dehaze/metrics.py`
 
 =====================================================
+
+### 2026.12.07 19:00
+- user:
+  修改gitignore，忽略tests和results文件夹
+- Claude Opus 5.5:
+  [.gitignore](.gitignore) 里其实已经有这两行了（第 8、9 行的 `results` 和 `tests`），`git status` 显示 `.gitignore` 处于已修改状态，应该是你刚才在编辑器里加上的，所以我没有再改动这个文件。
+
+  但有一个问题：**`.gitignore` 只对还没被 Git 跟踪的文件生效**。我查了一下，下面这些文件已经在版本库里了，加了忽略规则后 Git 仍会继续跟踪它们，以后修改了照样会出现在 `git status` 里：
+
+  - `tests/`：`test_confidence.py`、`test_dehaze.py`、`test_sphere.py`、`test_transmission.py`（4 个）；
+  - `results/`：`pipeline_check/` 下的 16 张结果图。
+
+  只有还没提交过的 `tests/test_metrics.py` 和 `results/sky_mask_check/` 会被真正忽略。
+
+  要让这两个文件夹完全不受 Git 管理，需要执行：
+
+  ```bash
+  git rm -r --cached tests results
+  ```
+
+  `--cached` 只把它们从 Git 的跟踪列表中移除，**本地文件不会被删除**。之后再提交一次，这些文件就会从版本库的最新版本中消失（历史提交里仍然保留）。
+
+  这一步会改变版本库内容，所以我先确认：需要我执行它吗？如果需要，是否同时把 `.gitignore` 的修改和这次移除一起提交（例如提交信息"忽略 tests 和 results 文件夹"）？
+
+  另外提醒一点：`tests/` 里的单元测试是"代码经过验证"的直接证据，课程作业如果要求提交代码，忽略它们可能会让评阅者看不到测试。如果你只是不想让测试文件进入 Git，但最终提交作业时仍要附上，就没有问题。
+
+=====================================================
+
+### 2026.12.07 19:10
+- user:
+  补全最终的script，让实验一键跑通
+- Claude Opus 5.5:
+  两个脚本都已实现，新增了共用模块 [common.py](scripts/common.py)。现在不带任何参数就能一键运行，实测两张图的完整噪声实验共用时 3 分 40 秒，没有报错；57 个测试仍全部通过。原有 docstring 都保留了，新增的行为写在 docstring 下方的"补充说明"注释里。
+
+  **一键运行**
+
+  ```
+  python -m scripts.run_single          # 单图去雾，默认 forest_hazed.png
+  python -m scripts.noise_experiment    # 噪声实验，默认两张测试图
+  ```
+
+  **关于 $\mathbf{A}$**：它还没定，所以我把 `--airlight` 改成了可选。不给时使用之前一直在用的临时估计（最亮 0.1% 像素的平均色），并在终端输出和每个结果目录的 `airlight.txt` 里注明来源。这和 `run_single.py` docstring 里"必须通过 --airlight 手动给出"的说法不一致，docstring 按要求没改，补充说明里写清楚了。确定 $\mathbf{A}$ 后，用 `--airlight R G B` 传入即可，或者把临时估计换成正式的方法。
+
+  **[run_single.py](scripts/run_single.py)**：可选参数 `--image`、`--airlight`、`--out`（默认 `results/<图片名>`）、`--gamma`、`--lambda`、`--sphere`、`--leave-haze`。输出各中间结果的 PNG、`t_final.npy`、五联总览图 `overview.png` 和 `airlight.txt`。
+
+  **[noise_experiment.py](scripts/noise_experiment.py)**：按 docstring 的 5 步实现。
+
+  - 默认噪声 $\sigma_n = 0.01,\ 0.025,\ 0.05$，另加一档 $0.1$ 观察失效；种子 0、1、2；$\tau = 0.15,\ 0.2,\ 0.25$（0.2 来自 `DehazeConfig.sky_tau`，其余两个作对比）。都可以用 `--sigmas`、`--seeds`、`--taus` 修改。
+  - 天空掩膜只由无噪声的 $\hat{t}_0$ 计算一次，所有噪声等级共用，叠加图存为 `sky_masks.png` 供人工检查。
+  - 指标（全图和每个 $\tau$ 的非天空区域各一组）：$\tilde{t}_{LB}$ 和 $\hat{t}$ 的 L1、拉伸后和拉伸前 $\hat{\mathbf{J}}$ 的 L1 与 PSNR、区域内平均置信度，以及"用 $\hat{t}_0$ 还原加噪图"的 L1（`L1_J_raw_fixedT`），对应 REPORT 6.5 的第 2、3、5 点。
+  - 输出（`results/noise/<图片名>/`）：每次运行一行的 `errors_per_run.csv`、跨种子平均 ± 标准差的 `errors_summary.csv`、对比大图 `comparison.png`（每行一个噪声等级，列为输入、$\tilde{t}_{LB}$、$\hat{t}$、$\hat{\mathbf{J}}$）、折线图 `errors_vs_sigma.png`，以及每档噪声（种子 0）的全部中间结果图。
+
+  **初步结果**（临时 $\mathbf{A}$；L1 均为 3 个种子的平均，括号内为 $\tau = 0.2$ 的非天空区域）
+
+  | $\sigma_n$ | `city` L1 $\tilde{t}_{LB}$ | `city` L1 $\hat{t}$ | `city` L1 $\hat{\mathbf{J}}$（拉伸前） | `forest` L1 $\tilde{t}_{LB}$ | `forest` L1 $\hat{t}$ | `forest` L1 $\hat{\mathbf{J}}$（拉伸前） |
+  |---|---|---|---|---|---|---|
+  | 0.01 | 0.112 (0.052) | 0.025 (0.030) | 0.055 (0.051) | 0.032 (0.013) | 0.007 (0.005) | 0.021 (0.013) |
+  | 0.025 | 0.125 (0.063) | 0.029 (0.034) | 0.089 (0.068) | 0.056 (0.026) | 0.020 (0.016) | 0.048 (0.032) |
+  | 0.05 | 0.146 (0.086) | 0.057 (0.043) | 0.123 (0.103) | 0.087 (0.049) | 0.043 (0.037) | 0.085 (0.065) |
+  | 0.1 | 0.193 (0.105) | 0.098 (0.038) | 0.167 (0.154) | 0.136 (0.089) | 0.085 (0.074) | 0.141 (0.122) |
+
+  从数字上能看到的现象（还没看图，也还没确定 $\mathbf{A}$，暂时不能当结论）：
+
+  - 误差都随噪声单调增大；不同种子之间差别很小（例如 `forest` 在 $\sigma = 0.05$ 时 L1 $\hat{t}$ 为 0.0422–0.0428），3 个种子足够。
+  - 正则化明显提高了稳定性：$\hat{t}$ 的误差只有 $\tilde{t}_{LB}$ 的约 1/2 到 1/5，与 REPORT 6.5 第 2 点的预期一致。
+  - 多数情况下非天空区域误差小于全图，说明天空等浓雾区域对噪声更敏感，与第 1 点预期一致。`city` 的 $\tilde{t}_{LB}$ 全图误差在 $\sigma = 0.01$ 时就已达 0.11，可能和天空里那圈对颜色极敏感的 haze-line 有关。
+  - 有两处反常，需要看图再分析：`city` 非天空区域的 L1 $\hat{t}$ 在 $\sigma = 0.1$ 时（0.038）反而比 $0.05$ 时（0.043）小；`city` 全图在 $\sigma \ge 0.05$ 时，"用 $\hat{t}_0$ 还原"的误差反而大于"用自己估计的 $\hat{t}$ 还原"，意味着加噪后估计出的 $\hat{t}$ 在某些区域（可能是天空）变大了、放大噪声更少。原因目前不清楚。
+
+  **其他**
+
+  - 每次去雾约 8 秒，几乎全花在正则化求解上；如果以后增加种子或噪声档，运行时间会成比例增长。
+  - 结果都在 `results/` 下，已被 `.gitignore` 忽略（但之前已跟踪的 `results/pipeline_check/` 仍受跟踪，上一轮提到的 `git rm --cached` 我还没执行）。
+  - 这次没有提交 Git。
+
+  建议下一步先确定 $\mathbf{A}$，再重跑这两个脚本，然后一起看 `comparison.png` 和 `errors_vs_sigma.png` 分析上面的现象。
+- 修改内容：
+  `scripts/common.py`（新增）、`scripts/run_single.py`、`scripts/noise_experiment.py`；新增结果 `results/forest_hazed/`、`results/noise/`
+
+=====================================================

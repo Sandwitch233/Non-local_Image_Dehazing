@@ -5,5 +5,5 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
-results/
-tests/
+results
+tests
