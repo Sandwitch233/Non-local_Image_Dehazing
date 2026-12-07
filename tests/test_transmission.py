@@ -117,3 +117,118 @@ def test_clip_transmission():
     t_lb = np.array([[0.0, 0.267, 0.3, -0.5]])
     # 0.05 → 先截到 0.1；0.2 → 被下界抬到 0.267；0.5 不变；1.2 → 截到 1
     assert np.allclose(clip_transmission(t_tilde, t_lb, 0.1), [[0.1, 0.267, 0.5, 1.0]])
+
+
+# =====================================================================
+# 正则化（regularization.py，REPORT 4.7.6）
+# =====================================================================
+
+from dehaze.regularization import (  # noqa: E402
+    apply_top_row_boundary,
+    build_data_matrix,
+    build_laplacian,
+    normalize_weight,
+    regularize_transmission,
+    rgb_to_gray,
+)
+
+
+def test_rgb_to_gray():
+    img = np.array([[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.5, 0.5, 0.5]]])
+    assert np.allclose(rgb_to_gray(img), [[0.2989, 0.5870, 0.1140, 0.5 * 0.9999]])
+
+
+def test_normalize_weight():
+    w = np.array([[0.2, 0.4], [0.6, 1.0]])
+    # 先减最小值 0.2 → [0, 0.2, 0.4, 0.8]，再除以 (0.8 + 1e-5)
+    assert np.allclose(normalize_weight(w), np.array([[0, 0.2], [0.4, 0.8]]) / (0.8 + 1e-5))
+
+
+def test_top_row_boundary():
+    t_lb = np.array([[0.6, 0.7, 0.9],
+                     [0.1, 0.5, 0.3],
+                     [0.4, 0.2, 0.8]])
+    w = np.array([[0.2, 0.9, 0.5],
+                  [0.1, 0.1, 0.1],
+                  [0.1, 0.1, 0.1]])
+    t_new, w_new = apply_top_row_boundary(t_lb, w, 0.6, 0.8)
+    # 第 0、2 列顶行置信度 < 0.6：t 改为列最小值 0.1、0.3，置信度改为 0.8；第 1 列不变
+    assert np.allclose(t_new[0], [0.1, 0.7, 0.3])
+    assert np.allclose(w_new[0], [0.8, 0.9, 0.8])
+    assert np.array_equal(t_new[1:], t_lb[1:]) and np.array_equal(w_new[1:], w[1:])
+    # 输入不被修改
+    assert t_lb[0, 0] == 0.6 and w[0, 0] == 0.2
+
+
+def test_data_matrix_diagonal():
+    w = np.array([[0.1, 0.2], [0.3, 0.4]])
+    assert np.allclose(build_data_matrix(w).toarray(), np.diag([0.1, 0.2, 0.3, 0.4]))
+
+
+def test_laplacian_2x2_matches_report():
+    """REPORT 4.7.6 的 2×2 例子：相邻对 (0,1),(0,2),(1,3),(2,3) 的权重为 a,b,c,d。"""
+    g = np.array([[0.0, 0.1], [0.2, 0.5]])
+    lam, eps = 0.1, 1e-5
+    s = lambda d: lam / (d ** 2 + eps)
+    a, b, c, d = s(0.1), s(0.2), s(0.4), s(0.3)
+    expected = np.array([[a + b, -a, -b, 0],
+                         [-a, a + c, 0, -c],
+                         [-b, 0, b + d, -d],
+                         [0, -c, -d, c + d]])
+    assert np.allclose(build_laplacian(g, lam, eps).toarray(), expected)
+
+
+def test_laplacian_properties():
+    rng = np.random.default_rng(3)
+    g = rng.uniform(size=(7, 5))
+    L = build_laplacian(g, 0.1, 1e-5)
+    assert L.shape == (35, 35)
+    assert abs(L - L.T).max() < 1e-12                       # 对称
+    assert np.allclose(np.asarray(L.sum(axis=1)).ravel(), 0)  # 每行之和为 0
+    nnz_per_row = np.diff(L.tocsr().indptr)
+    assert nnz_per_row.max() <= 5 and nnz_per_row.min() == 3  # 内部 5 个，角点 3 个
+    # 常数向量不受惩罚
+    assert np.allclose(L @ np.ones(35), 0)
+
+
+def test_regularize_constant_input():
+    """t̃_LB 为常数时，无论置信度和图像如何，结果都是这个常数。"""
+    rng = np.random.default_rng(4)
+    t_lb = np.full((12, 9), 0.37)
+    weight = rng.uniform(size=(12, 9))
+    img = rng.uniform(size=(12, 9, 3))
+    t_hat = regularize_transmission(t_lb, weight, img, 0.1, 1e-5, 0.6, 0.8)
+    assert t_hat.shape == (12, 9)
+    assert np.allclose(t_hat, 0.37)
+
+
+def test_regularize_matches_dense_solve():
+    """小图上与直接用稠密矩阵解 (W + λL) t = W t̃_LB 的结果一致。"""
+    rng = np.random.default_rng(5)
+    H, W_ = 6, 4
+    t_lb = rng.uniform(0.1, 1, size=(H, W_))
+    weight = rng.uniform(size=(H, W_))
+    img = rng.uniform(size=(H, W_, 3))
+    t_hat = regularize_transmission(t_lb, weight, img, 0.1, 1e-5, 0.6, 0.8)
+
+    w = normalize_weight(weight)
+    t_in, w = apply_top_row_boundary(t_lb, w, 0.6, 0.8)
+    A = np.diag(w.ravel()) + build_laplacian(rgb_to_gray(img), 0.1, 1e-5).toarray()
+    expected = np.linalg.solve(A, w.ravel() * t_in.ravel()).reshape(H, W_)
+    assert np.allclose(t_hat, expected)
+
+
+def test_regularize_smooths_unreliable_keeps_edge():
+    """REPORT 4.7.4 的思想：不可信的离群值被邻居拉回；颜色边界处的跳变被保留。"""
+    H, W_ = 10, 10
+    img = np.zeros((H, W_, 3))
+    img[:, 5:] = 1.0                         # 左半黑、右半白：中间一条颜色边界
+    t_lb = np.where(np.arange(W_) < 5, 0.3, 0.8) * np.ones((H, 1))
+    t_lb[5, 2] = 0.9                         # 左半中的离群值
+    weight = np.ones((H, W_))
+    weight[5, 2] = 0.0                       # 离群值不可信
+    weight[0, 0] = 0.5                       # 让 min-max 归一化后其余像素仍为高置信度
+    t_hat = regularize_transmission(t_lb, weight, img, 0.1, 1e-5, 0.6, 0.8)
+    assert abs(t_hat[5, 2] - 0.3) < 0.02     # 离群值被拉回约 0.3
+    assert abs(t_hat[5, 4] - 0.3) < 0.02     # 边界左侧保持 0.3
+    assert abs(t_hat[5, 5] - 0.8) < 0.02     # 边界右侧保持 0.8

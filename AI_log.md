@@ -1567,3 +1567,118 @@
   **我加的唯一改动**：`radius_eval_fun` 中用 `np.fmax` 而不是 `np.maximum`。两者通常结果相同，只是遇到 NaN 时不同：MATLAB 的 `max(0.001, NaN)` 会忽略 NaN、返回 0.001，`np.fmax` 也是这样，而 `np.maximum` 会返回 NaN。这只是为了在"全图 std 都为 0"这种极端情况下和 MATLAB 行为一致，正常情况下不影响结果。
 
 =====================================================
+
+### 2026.12.07 18:00
+- user:
+  下一步实现正则化并测试
+- Claude Opus 5.5:
+  [regularization.py](dehaze/regularization.py) 的 6 个函数已经实现，并在 [test_transmission.py](tests/test_transmission.py) 末尾补上了 9 个正则化测试。全部 40 个测试通过。原有 docstring 都保留了。
+
+  **实现**
+
+  - `rgb_to_gray`：$g = 0.2989\,R + 0.5870\,G + 0.1140\,B$，与 MATLAB `rgb2gray` 的系数一致。
+  - `normalize_weight`：照作者代码，先减去最小值，再除以"减完之后的最大值 + $10^{-5}$"。docstring 写的是 `(w - min) / (max + 1e-5)`，这里的 max 指的是减去最小值后的最大值，我在代码注释里抄录了作者的两行 MATLAB 说明这一点。
+  - `apply_top_row_boundary`：第一行置信度 $< 0.6$ 的像素，置信度改为 0.8，$\tilde{t}_{LB}$ 改为该列（修改前）的最小值；返回副本，不改输入。
+  - `build_data_matrix`：$W$ 为稀疏对角矩阵，按行展开。
+  - `build_laplacian`：分别处理左右相邻和上下相邻两类像素对，每对只算一次，权重 $s_{ij} = \lambda / [(g_i - g_j)^2 + 10^{-5}]$；非对角元填 $-s_{ij}$（对称地填两次），对角元是与该像素相连的所有 $s$ 之和。返回的矩阵已经乘了 $\lambda$。
+  - `regularize_transmission`：归一化置信度 → 顶行边界条件 → 组装 $W + \lambda L$ 和右端 $W\,\tilde{\mathbf{t}}_{LB}$ → `spsolve` 求解 → 排回 $(H, W)$。
+
+  **测试**（[test_transmission.py](tests/test_transmission.py) 中新增）
+
+  - `rgb_to_gray`、`normalize_weight`、`build_data_matrix` 的小例子；
+  - 顶行边界条件：3×3 例子中两列被修改、一列不变，其余行不动，输入数组没有被改；
+  - **拉普拉斯矩阵**（docstring 计划第 3 条）：2×2 图像的结果与 REPORT 4.7.6 的矩阵 $\begin{bmatrix} a+b & -a & -b & 0 \ \cdots \end{bmatrix}$ 逐元素一致；随机 7×5 图像上验证对称、每行之和为 0、每行非零元 3–5 个、常数向量乘 $L$ 为 0；
+  - **常数输入**（计划第 4 条）：$\tilde{t}_{LB}$ 全为 0.37 时，置信度和图像随机，结果仍全为 0.37；
+  - 小图上与"稠密矩阵 + `np.linalg.solve`"的直接解完全一致，验证稀疏组装没有错位；
+  - 对应 REPORT 4.7.4 三像素例子的思想：左黑右白的 10×10 图，左半 $t = 0.3$、右半 $t = 0.8$，左半中放一个置信度为 0 的离群值 0.9。结果离群值被拉回约 0.3，而黑白边界两侧仍分别保持 0.3 和 0.8，即"不可信处抹平、颜色边界处保留跳变"。
+
+  **在两张测试图上的检查**（仍用临时的 $\mathbf{A}$，只为检查）
+
+  | | `city_hazed.png` | `forest_hazed.png` |
+  |---|---|---|
+  | 求解耗时 | 7.97 s | 6.77 s |
+  | $\tilde{t}_{LB}$ 最小 / 中位 / 最大 | 0.100 / 0.431 / 1.000 | 0.100 / 0.762 / 1.000 |
+  | $\hat{t}$ 最小 / 中位 / 最大 | 0.115 / 0.365 / 0.905 | 0.103 / 0.747 / 0.873 |
+  | 相邻像素平均差（正则化前 → 后） | 0.0126 → 0.0006 | 0.0333 → 0.0046 |
+
+  - 没有 NaN，$\hat{t}$ 都在 $[0.1, 1]$ 内（正则化本身不保证这一点，但这两张图上成立）。
+  - 相邻像素的差平均缩小到原来的 1/20 和 1/7，说明逐像素的起伏被明显抹平了。
+  - $\hat{t}$ 的最大值从 1 降到 0.9 左右，`city` 的中位数也从 0.431 降到 0.365。我的推测是：孤立的高值像素被周围拉低，顶行边界条件又把天空钉在列最小值附近；这只是推测，等能显示透射率图后再确认。
+
+  **需要注意：速度**。整张图（约 70 万个未知数）的稀疏直接求解要 7–8 秒，是目前流程里最慢的一步（其他步骤加起来不到 0.5 秒）。单次运行和噪声实验可以接受，但展示界面中每拖一次 $\mathbf{A}$ 滑块都要重算一遍，会比较卡。以后可以考虑改用共轭梯度等迭代法，或在界面中先用缩小图预览；目前先保持和作者一致的直接求解。另外这次全部测试的耗时从不到 1 秒变成了约 11 秒，我还没查是哪个测试慢，测试规模都很小，可能和稀疏求解器的首次调用有关，待核实。
+
+  这次没有提交 Git。
+
+  下一步是 [dehaze.py](dehaze/dehaze.py)：去雾公式（式 16，含 `leave_haze`）、逆 gamma，以及复现 MATLAB `stretchlim` / `imadjust` 的对比度拉伸 `adjust`。
+- 修改内容：
+  `dehaze/regularization.py`、`tests/test_transmission.py`
+
+=====================================================
+
+### 2026.12.07 18:11
+- user:
+  regularization.py的104与140行出现了
+  类型“csr_array | Any | Unknown”不可分配给返回类型“spmatrix”
+    类型“csr_array | Any | Unknown”不可分配给类型“spmatrix”
+      “csr_array”不可分配给“spmatrix”
+  和
+  类型“spmatrix”和“spmatrix”不支持运算符“+”
+  错误，如何解决
+- Claude Opus 5.5:
+  这两个报错都来自 VS Code 的静态类型检查（Pylance），不是运行错误，现在已经改好。
+
+  **原因**
+
+  SciPy 现在有两套稀疏类型：旧的稀疏**矩阵**（`spmatrix`、`csr_matrix`、`coo_matrix`、`sp.diags`）和新的稀疏**数组**（`sparray`、`csr_array`、`coo_array`、`sp.diags_array`），官方推荐新代码使用后者。我原来的返回注解写的是旧的 `sp.spmatrix`：
+
+  - 第 104 行：SciPy 的类型标注把 `coo_matrix + diags` 的结果推断成 `csr_array`，与注解的 `spmatrix` 不符，于是报“不可分配给返回类型”；
+  - 第 140 行：两个函数的返回类型都声明为 `spmatrix`，而类型存根里的 `spmatrix` 基类没有声明 `+` 运算，于是报“不支持运算符 +”。
+
+  实际运行时返回的是 `csr_matrix`，加法也正常，所以之前 40 个测试都能通过。
+
+  **修改**（只改了 [regularization.py](dehaze/regularization.py)，统一改用稀疏数组接口）
+
+  - `build_data_matrix`、`build_laplacian` 的返回注解：`sp.spmatrix` → `sp.csr_array`；
+  - `sp.diags` → `sp.diags_array`（两处）；
+  - `sp.coo_matrix` → `sp.coo_array`。
+
+  docstring 和算法都没有改。
+
+  **验证**：文件中已没有 `spmatrix`；`build_data_matrix`、`build_laplacian` 以及两者之和的实际类型现在都是 `csr_array`；`spsolve` 直接接受稀疏数组，全部 40 个测试通过。编辑器里的报错在保存文件后应该会消失。
+
+  两种类型的区别在本项目中只需记住一点：稀疏数组的 `*` 是逐元素相乘，矩阵乘法要用 `@`。目前代码和测试里的矩阵乘法都写的是 `@`（例如测试中的 `L @ np.ones(35)`），不受影响。
+
+  顺带一提：这次全部测试只用了 0.57 秒。上次约 11 秒，我推测是首次运行时的一次性开销（导入、生成缓存等），而不是某个测试本身慢；之后如果再出现，我再具体排查。
+
+  这次没有提交 Git。
+- 修改内容：
+  `dehaze/regularization.py`
+
+=====================================================
+
+### 2026.12.07 18:18
+- user:
+  第65行又出现了新的报错
+  类型“dia_array | Any”不可分配给返回类型“csr_array”
+    类型“dia_array | Any”不可分配给类型“csr_array”
+      “dia_array”不可分配给“csr_array”
+- Claude Opus 5.5:
+  已改好，原因和上一个报错类似，仍是 Pylance 的静态类型推断问题，不是运行错误。
+
+  **原因**：`sp.diags_array` 默认返回对角格式的稀疏数组 `dia_array`。我原来写的是 `sp.diags_array(w, offsets=0, format="csr")`，运行时 `format="csr"` 会把结果转成 `csr_array`，但 SciPy 的类型存根只按默认情况把返回类型标成 `dia_array`，看不出 `format` 参数带来的变化，于是认为它和注解的 `csr_array` 不符。
+
+  **修改**（[regularization.py](dehaze/regularization.py) 第 65 行）：
+
+  ```python
+  return sp.diags_array(w, offsets=0).tocsr()
+  ```
+
+  先建对角数组，再显式调用 `.tocsr()` 转成 CSR 格式。`.tocsr()` 在存根里明确返回 `csr_array`，Pylance 就能推断出正确类型。结果和原来完全相同，第 104 行 `build_laplacian` 本来就是这种写法，现在两个函数写法也统一了。
+
+  **验证**：`build_data_matrix` 的实际返回类型是 `csr_array`；全部 40 个测试通过。当前环境没有安装 pyright，所以我没法在命令行里复现 Pylance 的检查，请保存文件后看一下编辑器里的报错是否已经消失；如果还有其他类型报错，把提示发给我即可。
+
+  这次没有提交 Git。
+- 修改内容：
+  `dehaze/regularization.py`
+
+=====================================================
