@@ -2066,3 +2066,108 @@
   `scripts/common.py`、`scripts/run_single.py`、`scripts/noise_experiment.py`；新增测试结果 `results/hex_check/`
 
 =====================================================
+
+### 2026.12.09 01:08
+- user:
+  帮我修正demo中的pylance的静态检查报错：位于最后一个代码块的第14行
+  无法将“ndarray[_AnyShape, dtype[Any]] | None”类型的参数分配给函数“l1_error”中类型为“ndarray[_AnyShape, dtype[Any]]”的参数“est”……（est、ref 各两处，完整报错见对话）
+- Claude Opus 5.5:
+  已修正。和前几次一样，这是静态类型检查的问题，代码运行本身没有错。
+
+  **原因**：`DehazeResult` 中 `dehazed_raw` 字段的类型声明是 `Optional[np.ndarray]`（默认值 `None`，见 [pipeline.py](dehaze/pipeline.py)），而 `l1_error` 的参数要求是数组。第 14 行直接把 `r.dehazed_raw` 和 `res.dehazed_raw` 传进去，Pylance 认为它们可能是 `None`，于是 `est`、`ref` 两个参数、两次调用共报了 4 条错误。实际上 `run_dehazing` 总会填入这个字段，所以运行时不会出问题。
+
+  **修改**（只改了 [demo.ipynb](demo/demo.ipynb) 最后一个代码块）：先把它们取到局部变量，再用 `assert` 告诉 Pylance 不是 `None`：
+
+  ```python
+  J0_raw = res.dehazed_raw
+  assert J0_raw is not None
+  ...
+  for s in sigmas:
+      ...
+      J_raw_s = r.dehazed_raw
+      assert J_raw_s is not None
+      ... l1_error(J_raw_s, J0_raw) ... l1_error(J_raw_s, J0_raw, nonsky) ...
+  ```
+
+  并加了一行注释说明 `assert` 的用途。这个写法和 `noise_experiment.py` 中的处理方式一致。
+
+  **做法与验证**
+
+  - 我先确认了你没有在编辑器里改动过这个 notebook（`AIRLIGHT` 仍是 `None`），然后只替换了这一个单元的代码，**没有重新生成整个 notebook**，其他单元和已有的输出图都保持不变；临时构建脚本也同步改了，以后重新生成时不会把错误带回来。
+  - 在一个不保存的内存副本里重新运行了这一步，L1 误差与之前完全相同（例如 $\sigma = 0.05$ 时 $\hat{t}$ 全图 0.0428、$\hat{\mathbf{J}}$ 全图 0.0853）。
+  - 编辑器诊断工具对 `demo.ipynb` 返回的是空列表，但 notebook 的诊断可能是按单元分别报告的，这个结果不一定可靠。请在编辑器里看一下那几条报错是否已经消失；如果还在，可能需要重新打开 notebook 让 Pylance 刷新。
+
+  这次没有提交 Git。
+- 修改内容：
+  `demo/demo.ipynb`
+
+=====================================================
+
+### 2026.12.09 01:26
+- user:
+  请整理项目框架结构，运行方法，写一份readme，并根据论文内容要点和项目实现，重写一份正式的report，包含论文分析（分问题，解决思路，每步详细计算步骤，工程处理方法四个小块，根据我之前理解论文时的对话讲明难点原因）、项目代码实现框架、实验结果以及分析三个部分
+- Claude Opus 5.5:
+  读者：README 面向需要运行项目的人（评阅老师、同学），REPORT 面向课程评阅老师。
+
+  README 和 REPORT 都已重写完成。
+
+  **[README.md](README.md)**（127 行）：项目简介、更新后的目录结构（含 `demo/`、`docs/`、`scripts/common.py`）、环境安装，以及四种运行方式（单图去雾、噪声实验、demo notebook、单元测试），每种都列了参数表和输出文件说明；另外说明了大气光的色号写法和临时估计的取值，以及第三方资源与引用，并写明哪些部分照搬作者代码、哪些自己实现。
+
+  **[REPORT.md](REPORT.md)**（539 行），按你要求的结构：
+
+  - **第一部分 论文分析**：1.1 要解决的问题（成像模型、符号表、已知 3 个未知 4 个）；1.2 解决思路（haze-line 先验与几何直觉）；1.3 详细计算步骤（6 步的公式和数值例子：红砖、四像素、三像素能量、2×2 拉普拉斯矩阵）；1.4 工程处理方法（作者的置信度、7 项工程处理、本项目自己的选择）。根据 AI_log 中你理解论文时的提问，在对应位置加了 9 个“难点”段落：$\mathbf{A}$ 为什么是颜色、问题为什么难、$r$ 不是亮度、$\hat{r}_{\max}$ 不是预先算好的且 $\tilde{t}$ 不是最终结果、下标 $c$ 与下界含义、为什么要平滑与能量函数、$\lambda$ 还是 $2\lambda$、作者置信度与论文 $1/\sigma^2$ 方向相反、工程处理的作用。
+  - **第二部分 项目代码实现**：数据流图、模块与函数表、关键实现细节（两遍计算、向量化构造 $L$、MATLAB→Python 转写要点）、运行入口、57 个测试的分类说明、Fibonacci 点与 TR1000 的对比，并如实列出尚未完成的验证（没有与 MATLAB 逐像素对比，`stretchlim` 未实测核对）。
+  - **第三部分 实验结果与分析**：实验设置；forest 逐步中间结果（10 张图）与 city 总览；大气光的影响；噪声实验（方法、天空掩膜、两张结果表、$\tau$ 敏感性、5 条分析）；问题与局限；结论。
+
+  **写实验分析时补做的两项检查**（用已保存的结果计算，没有重新跑实验）：
+
+  - 上次发现的两处反常现象已查明原因。噪声把天空像素的颜色推离 $\mathbf{A}$，$r$ 变大，天空的 $\hat{t}$ 被高估（city 从 0.134 升到 0.355），$1/\hat{t}$ 的放大倍数随之变小，所以“用自己的 $\hat{t}$ 还原”的误差反而更小。city 非天空区域在 $\sigma = 0.1$ 时误差下降，是两种方向相反的偏差相互抵消，并不代表结果更稳定。
+  - 噪声会让三个通道中的最小值偏低，因此下界 $t_{LB}$ 系统性升高。forest 非天空区域的 $\hat{t}$ 与 $t_{LB}$ 同步升高（$\sigma = 0.05$ 时分别为 +0.036 和 +0.035）。city 非天空 $\hat{t}$ 下降的原因，我推测是 $\hat{r}_{\max}$ 被噪声拉高，但没有单独验证，报告里已注明。
+
+  另一个结论是：非天空区域去雾图的误差有约 76%–80% 来自 $1/\hat{t}$ 对噪声的放大，而不是透射率估计本身的变化。
+
+  **文件变动**
+
+  - 原来的 REPORT.md（实验规划稿，含给 AI 的快速入门附录）备份为 [docs/REPORT_draft.md](docs/REPORT_draft.md)，内容未改动。附录本来就注明“提交作业前删除”，所以没有放进新报告；日志规则已保存在我的记忆中，不受影响。
+  - 报告用到的 17 张图复制到了 `docs/figures/`（约 8 MB）。原图所在的 `results/` 和 `demo/results/` 都被 `.gitignore` 忽略，放在那里的话提交后图片链接会失效。
+
+  **需要你确认的两点**
+
+  - 实验结果都是用临时估计的 $\mathbf{A}$（最亮 0.1% 像素的平均色）得到的，报告 3.1 节已如实写明“不是论文的方法”。如果你之后确定了 $\mathbf{A}$，需要重新运行两个脚本，并更新第三部分的数字和图。
+  - 报告是我按论文和项目实际情况写的，正式提交前请通读一遍，尤其是第三部分的分析措辞，确认符合你自己的理解。
+
+  这次没有提交 Git。
+- 修改内容：
+  `README.md`、`REPORT.md`（重写）、`docs/REPORT_draft.md`（新增，原 REPORT 备份）、`docs/figures/`（新增，17 张图）
+
+=====================================================
+
+### 2026.12.09 01:56
+- user:
+  作改动：将REPORT.md文件单独放到一个report文件夹中，然后解散docs文件夹，把其中的图片集移到report文件夹下，然后删除REPORT_draft.md
+- Claude Opus 5.5:
+  已按要求调整好：
+
+  ```
+  report/
+    REPORT.md      ← 原根目录的 REPORT.md（包括你刚才在编辑器里的修改）
+    figures/       ← 原 docs/figures/，17 张图
+  ```
+
+  `docs/REPORT_draft.md` 已删除，`docs/` 文件夹已不存在。
+
+  **同步更新的引用**（否则链接会失效）
+
+  - [report/REPORT.md](report/REPORT.md)：17 处图片路径由 `docs/figures/...` 改为 `figures/...`；第 2.3 节指向 README 的链接改为 `../README.md`。我逐个检查过，17 张图都能找到。
+  - [README.md](README.md)：报告链接改为 `report/REPORT.md`（两处）；目录树中的 `docs/` 一段换成了 `report/`。你在编辑器里对 README 的修改（例如删掉目录树中的 `tests/` 一行）都保留了。
+  - [dehaze/__init__.py](dehaze/__init__.py) 的 docstring 和 [demo/demo.ipynb](demo/demo.ipynb) 第一个说明单元里，原来写的是“见项目根目录的 REPORT.md”，已改为 `report/REPORT.md`。这两处只改了路径；notebook 只改了这一个单元的文字，已有的输出图都保留了。
+
+  检查结果：除 `AI_log.md` 中的历史记录外，项目里已没有指向 `docs/`、`REPORT_draft` 或根目录 `REPORT.md` 的引用；57 个测试通过。
+
+  **需要你知道的一点**：代码 docstring 中还有 26 处类似“REPORT 4.7.5 节”“REPORT 6.3”的章节引用（分布在 `dehaze/` 的 9 个文件和 `scripts/` 的 3 个文件中），它们指向的是旧规划稿的章节编号。旧稿删除后，这些编号和新报告对不上了，例如置信度在新报告中是 1.4.1 节，噪声实验是 3.4 节。由于你之前要求保留 docstring，我没有改动它们。如果需要，我可以把这些编号统一改成新报告的章节号。另外，旧规划稿的内容在 Git 历史中仍可找回（最近一次提交里的 `REPORT.md`）。
+
+  在 Git 看来，`REPORT.md` 现在是“删除”加上新的未跟踪文件夹 `report/`，提交时把两者一起加入即可，Git 会识别为移动。这次没有提交 Git。
+- 修改内容：
+  `report/REPORT.md`（由 `REPORT.md` 移动）、`report/figures/`（由 `docs/figures/` 移动）、删除 `docs/REPORT_draft.md` 与 `docs/`、`README.md`、`dehaze/__init__.py`、`demo/demo.ipynb`
+
+=====================================================

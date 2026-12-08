@@ -1,7 +1,7 @@
 """Non-Local Image Dehazing 的 Python 实现（媒体计算课程大作业 第 13 题）。
 
 参考论文：Berman, Treibitz, Avidan, "Non-Local Image Dehazing", CVPR 2016。
-算法说明和各步骤的公式见项目根目录的 REPORT.md。
+算法说明和各步骤的公式见 report/REPORT.md。
 
 模块与流程步骤的对应关系：
 
