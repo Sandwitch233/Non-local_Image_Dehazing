@@ -1946,3 +1946,123 @@
   `scripts/common.py`（新增）、`scripts/run_single.py`、`scripts/noise_experiment.py`；新增结果 `results/forest_hazed/`、`results/noise/`
 
 =====================================================
+
+### 2026.12.07 19:29
+- user:
+  我希望写一个demo.ipynb，通过分块运行，重现每一个步骤的中间结果图，直观的展现代码的运行过程并配上解说，以此作为我最终的demo，这个demo调用先前写的主程序算法，放在一个专门的demo文件夹中，用来专门存放demo产生的结果
+- Claude Opus 5.5:
+  [demo/demo.ipynb](demo/demo.ipynb) 已经建好，并在命令行里用 Jupyter 内核从头到尾完整执行了一遍：约 1 分钟，没有报错，也没有警告输出。
+
+  **结构**（34 个单元，解说和代码交替）
+
+  | 步骤 | 内容 | 保存的图（`demo/results/forest_hazed/`） |
+  |---|---|---|
+  | 准备 / 参数 | 切换到项目根目录、导入 `dehaze` 包；选择 `IMAGE` 和 `AIRLIGHT` | — |
+  | 0 | 读图、确定 $\mathbf{A}$ | `00_input_and_airlight` |
+  | 1 | 平移到 $\mathbf{A}$：$r$ 图、RGB 空间中的像素与单位方向 | `01_radius`、`02_rgb_space` |
+  | 2 | Fibonacci 球面采样点、每条线的像素数、haze-line 编号图、单条 haze-line 示意 | `03`–`05` |
+  | 3 | $\tilde{t}$、$t_{LB}$、$\tilde{t}_{LB}$、被下界抬高的像素 | `06_initial_transmission` |
+  | 4 | 两个可靠度函数的曲线和图像上的分布、最终置信度 | `07a`、`07b` |
+  | 5 | 灰度引导图、正则化前后对比、中间一行的透射率剖面 | `08_regularization`、`09_row_profile` |
+  | 6 | 拉伸前后的去雾图 | `10_dehazed` |
+  | 7 | 调用 `run_dehazing` 一键运行，核对与逐步结果一致 | — |
+  | 8 | 三个不同 $\mathbf{A}$ 的 $\hat{t}$ 和去雾结果 | `11_airlight_variants` |
+  | 9 | 天空掩膜（$\tau = 0.2$）和两档噪声的小实验，打印 L1 误差 | `12a_sky_mask`、`12b_noise` |
+  | 小结 | 方法要点和输出文件说明 | — |
+
+  每一步前面有中文解说，包括对应的公式（LaTeX）、这一步在做什么以及图该怎么看。全部计算都调用 `dehaze/` 中已实现的函数，notebook 本身不重新实现任何算法；步骤 7 实测逐步结果与 `run_dehazing` 的 $\tilde{t}$、$\tilde{t}_{LB}$、置信度、$\hat{t}$、$\hat{\mathbf{J}}$ 五项全部一致。此外还会把 `t_initial`、`t_clipped`、`confidence`、`t_final`、`dehazed_raw`、`dehazed` 六张结果图单独保存。
+
+  **使用方法**：在 VS Code 中打开 `demo/demo.ipynb`，右上角选择内核为项目的 `.venv`，然后逐块运行或"全部运行"。在参数单元中把 `IMAGE` 改成 `pictures/city_hazed.png` 即可演示另一张图，结果会存到 `demo/results/city_hazed/`；把 `AIRLIGHT` 改成 `[R, G, B]` 即可使用确定的 $\mathbf{A}$。
+
+  **我检查了几张保存的图**：图中的中文（微软雅黑）和公式都正常显示，没有方框乱码。有一个值得在演示中讲的现象：
+
+  - 步骤 2 中像素最多的 haze-line（#808）包含 588,841 个像素，约占全图的 84%。从编号图和示意图看，它几乎覆盖了所有树木和路面，这些像素在 RGB 空间里确实排成了一条从 $\mathbf{A}$ 指向黑色的直线。原因是这张图的景物大多是深灰、接近黑色，而 $\mathbf{A}$ 接近白色，"深灰色物体"和"被雾冲淡的深灰色物体"都落在这条灰色对角线上。这一方面很好地展示了 haze-line"共线"的现象，另一方面也正是 REPORT 第 7 节说的局限：与 $\mathbf{A}$ 共线的不同颜色无法区分，饱和度低、$\mathbf{A}$ 很亮时 haze-line 难以分开。目前 notebook 里的解说没有写这一点，如果你希望，我可以在这一步后面补一段说明，或者改为挑一条像素数中等、更有代表性的 haze-line 做示意。
+  - 步骤 3 中被下界抬高的像素有 41.7%，图上主要分布在路面和两侧深色树木的局部。上次我推测与深色像素有关，现在从图上看大致符合，但还没有逐像素验证。
+
+  **其他说明**
+
+  - 为了运行 notebook，我在 `.venv` 中安装了 `ipykernel`（VS Code 运行 notebook 需要），以及用来在命令行执行验证的 `nbclient`、`nbformat`；并把 `ipykernel` 加进了 `requirements.txt`。
+  - notebook 是用一个临时构建脚本生成的，脚本放在系统临时目录（`AppData/Local/Temp/build_demo_notebook.py`），没有放进项目。
+  - 现在 notebook 里保存了这次运行的全部输出图，所以文件有约 12 MB，好处是不运行也能直接看到结果。如果你想让文件变小（例如准备提交 Git），可以在 VS Code 中"清除所有输出"后再保存。
+  - `demo/results/` 会被 `.gitignore` 中的 `results` 规则自动忽略（它匹配任意层级名为 `results` 的文件夹），`demo/demo.ipynb` 本身不会被忽略。
+  - 演示用的 $\mathbf{A}$ 仍然是临时估计，正式演示前需要确定。
+  - 这次没有提交 Git。
+- 修改内容：
+  `demo/demo.ipynb`（新增）、`requirements.txt`；新增结果图 `demo/results/forest_hazed/`
+
+=====================================================
+
+### 2026.12.07 19:36
+- user:
+  要求实现在初始选择大气光的时候，使用色号选择，以适配vscode的调色盘插件
+- Claude Opus 5.5:
+  [demo/demo.ipynb](demo/demo.ipynb) 中的大气光已改为用色号选择，notebook 重新生成并从头完整执行了一遍，没有报错。
+
+  **用法**：在参数单元中写
+
+  ```python
+  AIRLIGHT = "#F6F4FE"   # 色号；None 表示使用临时估计
+  ```
+
+  `"#RRGGBB"` 是调色盘类插件能识别的标准写法，插件会在色号旁显示色块，点开即可用调色盘选色。程序内部按 $A_c = \text{十六进制值} / 255$ 换算成 $[0, 1]$ 的 RGB 再传给算法，算法代码本身没有改动。
+
+  **改动内容**（只改了 notebook）
+
+  - 参数单元新增两个函数：`hex_to_rgb`（色号 → RGB，支持 `#RRGGBB`、简写 `#RGB`，`#` 可省略）和 `rgb_to_hex`（RGB → 色号）。色号格式不对、或某个通道为 `00` 时报错，因为 $A_c$ 要作下界公式的分母。
+  - 步骤 0：打印 $\mathbf{A}$ 的数值和色号；`AIRLIGHT = None` 时还会提示“可把 `AIRLIGHT = "#F6F4FE"` 写入参数单元，再用调色盘微调”，色块图的标题里也标出色号。
+  - 步骤 8：三种 $\mathbf{A}$ 都同时打印色号（当前 `#F6F4FE`、偏暗 `#DDDCE5`、偏蓝 `#E9EFFF`）。
+  - 参数说明和小结中的解说同步改成色号的写法。
+
+  **验证**
+
+  - `#F6F4FE` → (0.965, 0.957, 0.996)，再转回来仍是 `#F6F4FE`；`#fff` → (1, 1, 1)；不带 `#` 也能识别；`#12`、`#GG0000`、`#00FF80` 三种错误输入都会报错。
+  - 默认 `AIRLIGHT = None` 完整运行一遍，`forest` 的临时估计对应色号 `#F6F4FE`。
+  - 另外把 `AIRLIGHT = "#F6F4FE"` 填进一个内存中的副本运行到步骤 0（没有保存），色号被正确读入。
+
+  **需要注意的两点**
+
+  - 色号每个通道只有 256 级，精度是 $1/255 \approx 0.004$。例如临时估计 (0.965, 0.958, 0.998) 写成 `#F6F4FE` 后实际是 (0.965, 0.957, 0.996)，用色号运行的结果会和用 `None` 时有极细微的差别，这是正常的。
+  - VS Code 自带的颜色色块只在 CSS 等文件里显示，在 Python 字符串里需要靠插件（例如 Color Highlight、Color Picker 一类）。我无法在命令行里确认你装的插件在 notebook 单元格中是否显示色块，请打开参数单元看一下；如果不显示，可能需要在插件设置里启用 Python / notebook 语言。
+
+  项目的两个脚本（`run_single.py`、`noise_experiment.py`）的 `--airlight` 仍然是三个 0–1 的小数，如果你希望它们也接受色号（例如 `--airlight "#F6F4FE"`），我可以一并改。这次没有提交 Git。
+- 修改内容：
+  `demo/demo.ipynb`
+
+=====================================================
+
+### 2026.12.07 19:40
+- user:
+  给主程序也适配色号，就按照你说的
+- Claude Opus 5.5:
+  两个脚本的 `--airlight` 现在都支持色号了，原来的三个小数写法也保留。实际运行验证都通过，57 个测试仍全部通过，编辑器诊断无报错。
+
+  **用法**
+
+  ```
+  python -m scripts.run_single --airlight "#F6F4FE"          # 色号（带 # 时要加引号）
+  python -m scripts.run_single --airlight F6F4FE             # 也可以省略 #
+  python -m scripts.run_single --airlight 0.9 0.9 0.95       # 原来的三个小数
+  python -m scripts.noise_experiment --image pictures/forest_hazed.png --airlight "#F6F4FE"
+  ```
+
+  命令行里 `#` 后面的内容在 bash 和 PowerShell 中都可能被当成注释，所以写 `#` 时一定要加引号，或者干脆省略 `#`。
+
+  **改动**
+
+  - [common.py](scripts/common.py)：新增 `hex_to_rgb`、`rgb_to_hex` 和 `parse_airlight`。`--airlight` 给 1 个值就按色号解析（支持 `#RRGGBB`、简写 `#RGB`，`#` 可省略），给 3 个值就按 R G B 小数解析，其他个数报错；任一通道为 0 或小数大于 1 时报错。`resolve_airlight` 的来源说明里现在带上色号，例如 `user, #F6F4FE` 或 `temporary (brightest 0.1% pixels), #F6F4FE`，所以终端输出、总览图标题和 `airlight.txt` 都会自动显示色号。
+  - [run_single.py](scripts/run_single.py)、[noise_experiment.py](scripts/noise_experiment.py)：`--airlight` 改为接受一个色号或三个小数，帮助信息和 docstring 下方的“补充说明”注释同步更新；原有 docstring 没有改。
+
+  **验证**
+
+  - 换算：`#F6F4FE` 与 `F6F4FE` 都得到 (0.965, 0.957, 0.996)；`#fff` 得到 (1, 1, 1)；三个小数 0.9 0.9 0.95 对应色号 `#E6E6F2`。6 种错误输入（格式不对、非十六进制字符、含 `00` 通道、给 2 个值、小数大于 1、非数字）都给出明确的中文报错。
+  - `run_single` 三种写法（色号、三个小数、不给）都正常跑完，`airlight.txt` 中记录了数值和色号。用色号 `#F6F4FE` 和用临时估计的结果几乎一样（$\hat{t}$ 最大值 0.872 对 0.873），差别来自色号 $1/255$ 的精度。
+  - `noise_experiment` 用 `--airlight F6F4FE` 跑了一档噪声、一个种子的快速检查，正常输出。
+  - 测试产生的结果放在 `results/hex_check/`，可以随时删除。
+
+  有一个小缺点：输入错误时现在会打印 Python 的报错堆栈，最后一行是中文说明，例如“大气光的三个通道都必须 > 0（作分母）”，信息是清楚的，但不如 argparse 的单行用法提示整洁。如果你介意，我可以改成 argparse 风格的报错。
+
+  另外，demo notebook 里目前有自己的一份 `hex_to_rgb` / `rgb_to_hex`，与 `common.py` 中的实现相同；如果希望只保留一份，我可以让 notebook 改为从 `scripts.common` 导入。这次没有提交 Git。
+- 修改内容：
+  `scripts/common.py`、`scripts/run_single.py`、`scripts/noise_experiment.py`；新增测试结果 `results/hex_check/`
+
+=====================================================

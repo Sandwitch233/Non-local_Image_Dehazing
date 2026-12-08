@@ -11,6 +11,8 @@
 
 # 补充说明：为了能一键运行，--airlight 现在是可选的；不给时使用 scripts/common.py 中的
 # 临时估计（最亮 0.1% 像素的平均色），并在输出中注明。--out 不给时默认为 results/<图片名>。
+# --airlight 可以写成一个色号（"#F6F4FE"，适配调色盘插件；命令行中带 # 时要加引号，也可省略 #），
+# 也可以写成三个 (0, 1] 的小数 R G B。输出中同时给出 A 的数值和色号。
 
 import argparse
 import os
@@ -28,8 +30,9 @@ def parse_args() -> argparse.Namespace:
     defaults = DehazeConfig()
     p = argparse.ArgumentParser(description="Non-Local Image Dehazing：单张图像去雾")
     p.add_argument("--image", default="pictures/forest_hazed.png", help="有雾图像路径")
-    p.add_argument("--airlight", type=float, nargs=3, metavar=("R", "G", "B"), default=None,
-                   help="大气光 A，取值 (0, 1]；不给时使用临时估计")
+    p.add_argument("--airlight", nargs="+", metavar="COLOR", default=None,
+                   help="大气光 A：一个色号（如 \"#F6F4FE\" 或 F6F4FE），或三个 (0, 1] 的小数 R G B；"
+                        "不给时使用临时估计")
     p.add_argument("--out", default=None, help="输出目录，默认 results/<图片名>")
     p.add_argument("--gamma", type=float, default=defaults.gamma, help="gamma 校正指数")
     p.add_argument("--lambda", dest="lambda_", type=float, default=defaults.lambda_, help="正则化权重 λ")

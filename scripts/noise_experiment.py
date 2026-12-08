@@ -14,6 +14,7 @@
 # 补充说明：
 # - 不带参数直接运行 `python -m scripts.noise_experiment`，会对 pictures/ 下的两张测试图依次做实验，
 #   结果保存在 results/noise/<图片名>/；--airlight 不给时使用临时估计（见 scripts/common.py）。
+# - --airlight 可以写成一个色号（"#F6F4FE"，带 # 时要加引号，也可省略 #）或三个 (0, 1] 的小数 R G B。
 # - τ 已定为 0.2（DehazeConfig.sky_tau），另外默认计算 0.15、0.25 作为对比（REPORT 6.3）。
 # - 默认在论文的三档噪声之外再加一档 0.1，用来观察失效（REPORT 6.2）。
 # - 除最终去雾图外，还统计拉伸前的 Ĵ（dehazed_raw），以及"用 t̂₀ 还原加噪图"的结果，
@@ -63,8 +64,9 @@ def parse_args() -> argparse.Namespace:
     defaults = DehazeConfig()
     p = argparse.ArgumentParser(description="Non-Local Image Dehazing：噪声鲁棒性实验（方式 A）")
     p.add_argument("--image", nargs="+", default=list(DEFAULT_IMAGES), help="一张或多张有雾图像")
-    p.add_argument("--airlight", type=float, nargs=3, metavar=("R", "G", "B"), default=None,
-                   help="大气光 A（只能和单张 --image 一起用）；不给时每张图使用临时估计")
+    p.add_argument("--airlight", nargs="+", metavar="COLOR", default=None,
+                   help="大气光 A（只能和单张 --image 一起用）：一个色号（如 \"#F6F4FE\"）或三个 (0, 1] "
+                        "的小数 R G B；不给时每张图使用临时估计")
     p.add_argument("--out", default="results/noise", help="输出根目录，每张图一个子目录")
     p.add_argument("--sigmas", type=float, nargs="+",
                    default=[s for s in NOISE_LEVELS if s > 0] + list(EXTRA_LEVELS),
